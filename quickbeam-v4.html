@@ -1,0 +1,970 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QuickBeam Turbo v4 — P2P File, Folder & Text Transfer</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0284c7;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      background: var(--bg); color: var(--text); margin: 0; padding: 20px;
+      display: flex; justify-content: center;
+    }
+    .container { width: 100%; max-width: 740px; display: flex; flex-direction: column; gap: 16px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 20px;
+    }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 1.4rem; display: flex; align-items: center; gap: 8px; }
+    h2 { margin: 0 0 12px 0; font-size: 1.05rem; color: var(--accent); }
+    .badge {
+      font-size: 0.78rem; padding: 4px 10px; border-radius: 999px;
+      background: #334155; color: var(--muted); font-weight: 600;
+    }
+    .badge.ready { background: rgba(34, 197, 94, 0.15); color: var(--success); }
+    .badge.connected { background: rgba(56, 189, 248, 0.15); color: var(--accent); }
+    .badge.net { background: rgba(245, 158, 11, 0.15); color: var(--warning); }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
+
+    .pin-box {
+      font-size: 2rem; font-weight: 800; letter-spacing: 6px;
+      background: var(--bg); padding: 12px; border-radius: 8px;
+      text-align: center; border: 1px dashed var(--border); margin-bottom: 10px;
+    }
+    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    button {
+      background: var(--accent); color: #0f172a; border: none; padding: 10px 14px;
+      border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 0.9rem;
+      transition: 0.15s;
+    }
+    button:hover:not(:disabled) { background: var(--accent-hover); color: white; }
+    button.secondary { background: var(--border); color: var(--text); }
+    button.secondary:hover:not(:disabled) { background: #475569; }
+    button.danger { background: rgba(239, 68, 68, 0.2); color: var(--danger); }
+    button.danger:hover:not(:disabled) { background: var(--danger); color: white; }
+    button.icon-btn { padding: 3px 8px; font-size: 0.75rem; border-radius: 6px; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    input[type="text"] {
+      width: 100%; background: var(--bg); border: 1px solid var(--border);
+      color: var(--text); padding: 10px 12px; border-radius: 8px; font-size: 0.95rem;
+    }
+    #qrcode {
+      background: white; padding: 10px; border-radius: 8px;
+      width: fit-content; margin: 10px auto 0;
+    }
+    .dropzone {
+      border: 2px dashed var(--border); border-radius: 10px; padding: 26px 16px;
+      text-align: center; transition: 0.2s;
+    }
+    .dropzone.dragover { border-color: var(--accent); background: rgba(56, 189, 248, 0.08); }
+    .dropzone.disabled { opacity: 0.45; pointer-events: none; }
+    .drop-actions { display: flex; justify-content: center; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+
+    .item {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+      padding: 12px; margin-top: 10px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .item-header { display: flex; justify-content: space-between; font-size: 0.9rem; align-items: center; gap: 8px; }
+    .item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .item-meta { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .item-stats { display: flex; justify-content: space-between; font-size: 0.8rem; color: var(--muted); gap: 8px; }
+    .speed-tag { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+    .speed-tag.done { color: var(--success); }
+    .speed-tag.cancelled { color: var(--danger); }
+    progress { width: 100%; height: 8px; border-radius: 4px; overflow: hidden; }
+    .text-msg {
+      background: var(--card); padding: 8px; border-radius: 6px;
+      word-break: break-word; font-family: monospace; font-size: 0.85rem;
+    }
+    .preview-img {
+      max-width: 100%; max-height: 220px; border-radius: 6px;
+      margin-top: 4px; object-fit: contain; align-self: flex-start;
+      border: 1px solid var(--border);
+    }
+    .disk-banner {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.3);
+      padding: 8px 10px; border-radius: 6px; font-size: 0.8rem;
+    }
+
+    #toastContainer {
+      position: fixed; bottom: 20px; right: 20px; z-index: 9999;
+      display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+    }
+    .toast {
+      background: #0f172a; color: var(--text); border: 1px solid var(--accent);
+      padding: 10px 16px; border-radius: 8px; font-size: 0.88rem; font-weight: 500;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45);
+      animation: slideIn 0.2s ease-out;
+    }
+    .toast.error { border-color: var(--danger); color: #fca5a5; }
+    @keyframes slideIn {
+      from { transform: translateY(12px); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+    footer { text-align: center; font-size: 0.8rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="card">
+      <h1>QuickBeam P2P <span style="font-size:0.75rem; color:var(--accent);">TURBO v4</span></h1>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <span id="netBadge" class="badge net" style="display:none;"></span>
+        <span id="statusBadge" class="badge">Initializing...</span>
+      </div>
+    </header>
+
+    <div class="card">
+      <div class="grid">
+        <div>
+          <h2>1. Your 6-Digit Room Code</h2>
+          <div id="myPin" class="pin-box">------</div>
+          <div class="btn-row">
+            <button class="secondary" onclick="copyText(myCode, 'Code copied!')">Copy Code</button>
+            <button class="secondary" onclick="copyLink()">Copy Link</button>
+            <button class="secondary" onclick="initPeer()">New Code</button>
+          </div>
+          <div id="qrcode"></div>
+        </div>
+
+        <div>
+          <h2>2. Or Join a Room</h2>
+          <p style="font-size:0.85rem; color:var(--muted); margin-top:0;">
+            Enter the 6-digit code shown on the other device, or scan the QR code.
+          </p>
+          <div class="btn-row">
+            <input type="text" id="joinInput" maxlength="6" placeholder="e.g. 482910" inputmode="numeric" />
+            <button id="connectBtn" onclick="connectToPeer()">Connect</button>
+          </div>
+
+          <div id="peerBox" style="display:none; margin-top:16px; padding-top:16px; border-top:1px solid var(--border);">
+            <div style="font-size:0.9rem; margin-bottom:8px;">
+              Connected to: <strong id="peerLabel" style="color:var(--success)"></strong>
+            </div>
+            <button class="danger" onclick="disconnectPeer()">Disconnect</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>3. Send Files, Folders, or Text (or Ctrl+V)</h2>
+      <div id="dropzone" class="dropzone disabled">
+        <strong>Drag & drop files or entire folders here</strong>
+        <div style="font-size:0.82rem; color:var(--muted); margin-top:4px;">
+          Folders auto-stream as ZIP • Zero cloud limits • WebRTC DTLS encrypted
+        </div>
+        <div class="drop-actions">
+          <button type="button" id="pickFilesBtn" disabled onclick="document.getElementById('fileInput').click()">Select Files</button>
+          <button type="button" id="pickFolderBtn" class="secondary" disabled onclick="document.getElementById('folderInput').click()">Select Folder</button>
+        </div>
+        <input type="file" id="fileInput" multiple hidden />
+        <input type="file" id="folderInput" webkitdirectory directory multiple hidden />
+      </div>
+
+      <div style="display:flex; gap:8px; margin-top:12px;">
+        <input type="text" id="textInput" placeholder="Send a link or text snippet..." disabled />
+        <button id="sendTextBtn" onclick="sendText()" disabled>Send</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h2 style="margin:0;">4. Transfer Feed</h2>
+        <button class="secondary" style="padding:5px 10px; font-size:0.8rem;" onclick="document.getElementById('feed').innerHTML=''">Clear</button>
+      </div>
+      <div id="feed"></div>
+    </div>
+
+    <footer>
+      End-to-end encrypted via WebRTC DTLS. Keep both tabs open during transfer.
+    </footer>
+  </div>
+
+  <div id="toastContainer"></div>
+
+  <script>
+    const PREFIX = 'quickbeam-p2p-v1-';
+    const CHUNK_SIZE = 64 * 1024;
+    const HIGH_WATER_MARK = 6 * 1024 * 1024;
+    const LOW_WATER_MARK = 1 * 1024 * 1024;
+    const LARGE_FILE_THRESHOLD = 200 * 1024 * 1024;
+
+    let peer = null;
+    let conn = null;
+    let myCode = '';
+    let wakeLock = null;
+    let nextNumericId = 1;
+
+    const activeTransfers = new Map();
+    const outgoingControllers = new Map();
+    const incomingFiles = new Map();
+    let uiLoopRunning = false;
+
+    const statusBadge = document.getElementById('statusBadge');
+    const netBadge = document.getElementById('netBadge');
+    const dropzone = document.getElementById('dropzone');
+    const pickFilesBtn = document.getElementById('pickFilesBtn');
+    const pickFolderBtn = document.getElementById('pickFolderBtn');
+    const textInput = document.getElementById('textInput');
+    const sendTextBtn = document.getElementById('sendTextBtn');
+    const feed = document.getElementById('feed');
+
+    function showToast(msg, isError = false) {
+      const container = document.getElementById('toastContainer');
+      const el = document.createElement('div');
+      el.className = 'toast' + (isError ? ' error' : '');
+      el.textContent = msg;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transition = 'opacity 0.25s';
+        setTimeout(() => el.remove(), 250);
+      }, 2800);
+    }
+
+    function generatePin() {
+      return Math.floor(100000 + Math.random() * 900000).toString();
+    }
+
+    function initPeer() {
+      if (peer) peer.destroy();
+      myCode = generatePin();
+      document.getElementById('myPin').textContent = myCode;
+      setStatus('Connecting to signaling...', '');
+
+      peer = new Peer(PREFIX + myCode, {
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' },
+            { urls: 'stun:stun.cloudflare.com:3478' }
+          ],
+          iceCandidatePoolSize: 4
+        }
+      });
+
+      peer.on('open', () => {
+        setStatus('Ready to pair', 'ready');
+        renderQR();
+        checkUrlAutoJoin();
+      });
+
+      peer.on('connection', (connection) => {
+        if (conn && conn.open) {
+          connection.close();
+          return;
+        }
+        setupConnection(connection);
+      });
+
+      peer.on('error', (err) => {
+        if (err.type === 'unavailable-id') initPeer();
+        else showToast('Connection error: ' + err.type, true);
+      });
+    }
+
+    function renderQR() {
+      const qrEl = document.getElementById('qrcode');
+      qrEl.innerHTML = '';
+      const joinUrl = `${window.location.origin}${window.location.pathname}?join=${myCode}`;
+      new QRCode(qrEl, { text: joinUrl, width: 120, height: 120 });
+    }
+
+    function checkUrlAutoJoin() {
+      const params = new URLSearchParams(window.location.search);
+      const target = params.get('join');
+      if (target && target.length === 6 && target !== myCode) {
+        document.getElementById('joinInput').value = target;
+        window.history.replaceState({}, '', window.location.pathname);
+        connectToPeer();
+      }
+    }
+
+    function connectToPeer() {
+      const targetCode = document.getElementById('joinInput').value.trim();
+      if (targetCode.length !== 6) return showToast('Enter a valid 6-digit code.', true);
+      setStatus('Connecting to peer...', '');
+
+      const connection = peer.connect(PREFIX + targetCode, {
+        reliable: true,
+        serialization: 'raw'
+      });
+      setupConnection(connection);
+    }
+
+    function setupConnection(connection) {
+      conn = connection;
+      conn.on('open', () => {
+        const dc = conn.dataChannel;
+        dc.binaryType = 'arraybuffer';
+        dc.bufferedAmountLowThreshold = LOW_WATER_MARK;
+
+        const remotePin = conn.peer.replace(PREFIX, '');
+        setStatus('Connected', 'connected');
+        document.getElementById('peerBox').style.display = 'block';
+        document.getElementById('peerLabel').textContent = 'Room #' + remotePin;
+        toggleTransferUI(true);
+        detectConnectionRoute(conn.peerConnection);
+      });
+
+      conn.on('data', handleIncomingData);
+      conn.on('close', resetConnectionUI);
+    }
+
+    async function detectConnectionRoute(pc) {
+      if (!pc || !pc.getStats) return;
+      try {
+        await new Promise(r => setTimeout(r, 600));
+        const stats = await pc.getStats();
+        let activePair = null;
+        const candidates = new Map();
+
+        stats.forEach(report => {
+          if (report.type === 'candidate-pair' && report.state === 'succeeded') {
+            activePair = report;
+          } else if (report.type === 'local-candidate' || report.type === 'remote-candidate') {
+            candidates.set(report.id, report);
+          }
+        });
+
+        if (activePair) {
+          const local = candidates.get(activePair.localCandidateId);
+          const remote = candidates.get(activePair.remoteCandidateId);
+          const types = [local?.candidateType, remote?.candidateType];
+          let label = 'P2P WAN';
+          if (types.includes('relay')) label = 'Relayed';
+          else if (types.every(t => t === 'host')) label = 'LAN Direct';
+
+          netBadge.textContent = label;
+          netBadge.style.display = 'inline-block';
+        }
+      } catch (e) {}
+    }
+
+    function disconnectPeer() {
+      if (conn) conn.close();
+      resetConnectionUI();
+    }
+
+    function resetConnectionUI() {
+      conn = null;
+      setStatus('Ready to pair', 'ready');
+      netBadge.style.display = 'none';
+      document.getElementById('peerBox').style.display = 'none';
+      toggleTransferUI(false);
+      releaseWakeLock();
+    }
+
+    function toggleTransferUI(enabled) {
+      dropzone.classList.toggle('disabled', !enabled);
+      pickFilesBtn.disabled = !enabled;
+      pickFolderBtn.disabled = !enabled;
+      textInput.disabled = !enabled;
+      sendTextBtn.disabled = !enabled;
+    }
+
+    function setStatus(text, cls) {
+      statusBadge.textContent = text;
+      statusBadge.className = 'badge ' + cls;
+    }
+
+    function formatBytes(bytes) {
+      if (bytes === 0) return '0 B';
+      const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+      const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+      const val = bytes / Math.pow(1024, i);
+      return val.toFixed(i >= 2 ? 2 : 0) + ' ' + units[i];
+    }
+
+    function formatSpeed(bytesPerSec) {
+      if (!isFinite(bytesPerSec) || bytesPerSec <= 0) return '0 KB/s';
+      const mbPerSec = bytesPerSec / (1024 * 1024);
+      if (mbPerSec >= 1) return mbPerSec.toFixed(2) + ' MB/s';
+      return (bytesPerSec / 1024).toFixed(0) + ' KB/s';
+    }
+
+    function formatEta(seconds) {
+      if (!isFinite(seconds) || seconds <= 0) return '';
+      if (seconds < 60) return ` • ${Math.ceil(seconds)}s left`;
+      const mins = Math.floor(seconds / 60);
+      const secs = Math.ceil(seconds % 60);
+      return ` • ${mins}m ${secs}s left`;
+    }
+
+    function waitForBufferDrain(dc) {
+      if (dc.bufferedAmount <= HIGH_WATER_MARK) return Promise.resolve();
+      return new Promise(resolve => {
+        const onLow = () => {
+          dc.removeEventListener('bufferedamountlow', onLow);
+          resolve();
+        };
+        dc.addEventListener('bufferedamountlow', onLow);
+      });
+    }
+
+    function startUiLoop() {
+      if (uiLoopRunning) return;
+      uiLoopRunning = true;
+
+      const tick = () => {
+        const now = performance.now();
+        for (const [, state] of activeTransfers) {
+          const pct = state.total > 0 ? Math.min(100, Math.round((state.bytes / state.total) * 100)) : 100;
+          state.ui.progressEl.value = pct;
+          state.ui.pctEl.textContent = state.total > 0
+            ? `${pct}% (${formatBytes(state.bytes)} / ${formatBytes(state.total)})`
+            : `${formatBytes(state.bytes)} streamed`;
+
+          if (now - state.lastTickTime >= 250) {
+            const deltaBytes = state.bytes - state.lastTickBytes;
+            const deltaSec = (now - state.lastTickTime) / 1000;
+            const speed = deltaBytes / deltaSec;
+            const eta = state.total > 0 && speed > 0 ? formatEta((state.total - state.bytes) / speed) : '';
+            state.ui.speedEl.textContent = formatSpeed(speed) + eta;
+            state.lastTickTime = now;
+            state.lastTickBytes = state.bytes;
+          }
+        }
+
+        if (activeTransfers.size > 0) {
+          setTimeout(() => requestAnimationFrame(tick), 100);
+        } else {
+          uiLoopRunning = false;
+        }
+      };
+      requestAnimationFrame(tick);
+    }
+
+    function sendControlMessage(obj) {
+      if (conn && conn.open) {
+        conn.dataChannel.send(JSON.stringify(obj));
+      }
+    }
+
+    function sendText() {
+      const val = textInput.value.trim();
+      if (!val || !conn || !conn.open) return;
+      sendControlMessage({ type: 'text', text: val });
+      addTextToFeed('Sent', val);
+      textInput.value = '';
+    }
+
+    function cancelTransfer(numId, isOutgoing) {
+      if (isOutgoing) {
+        const ctrl = outgoingControllers.get(numId);
+        if (ctrl) ctrl.aborted = true;
+        sendControlMessage({ type: 'file-cancel', id: numId });
+      } else {
+        const entry = incomingFiles.get(numId);
+        if (entry) {
+          entry.aborted = true;
+          if (entry.writable) entry.writable.abort().catch(() => {});
+          activeTransfers.delete('in-' + numId);
+          incomingFiles.delete(numId);
+          markCancelledUI(entry.state.ui, 'Cancelled');
+          sendControlMessage({ type: 'file-cancel', id: numId });
+        }
+      }
+    }
+
+    function markCancelledUI(ui, label) {
+      ui.cancelBtn.style.display = 'none';
+      if (ui.diskBanner) ui.diskBanner.remove();
+      ui.speedEl.textContent = label;
+      ui.speedEl.classList.add('cancelled');
+    }
+
+    async function enableDiskStream(fileId) {
+      const entry = incomingFiles.get(fileId);
+      if (!entry || !window.showSaveFilePicker) return;
+
+      try {
+        const handle = await window.showSaveFilePicker({ suggestedName: entry.meta.name });
+        const writable = await handle.createWritable();
+
+        entry.writeQueue = entry.writeQueue.then(async () => {
+          for (const c of entry.chunks) {
+            await writable.write(c);
+          }
+          entry.chunks = [];
+          entry.writable = writable;
+        });
+
+        if (entry.state.ui.diskBanner) {
+          entry.state.ui.diskBanner.innerHTML = `<span style="color:var(--success)">Streaming directly to disk (Zero-RAM mode active)</span>`;
+        }
+      } catch (e) {
+        showToast('Direct-to-disk canceled; keeping in memory.');
+      }
+    }
+
+    async function streamPayload({ name, size, mime, getReader }) {
+      if (!conn || !conn.open) return;
+      await requestWakeLock();
+      const dc = conn.dataChannel;
+      const numId = nextNumericId++;
+      const ctrl = { aborted: false };
+      outgoingControllers.set(numId, ctrl);
+
+      const ui = addFileToFeed('Sending', name, size, numId, true, false);
+
+      sendControlMessage({
+        type: 'file-meta',
+        id: numId,
+        name,
+        size,
+        mime
+      });
+
+      const now = performance.now();
+      const state = {
+        bytes: 0,
+        total: size,
+        startTime: now,
+        lastTickTime: now,
+        lastTickBytes: 0,
+        ui
+      };
+      activeTransfers.set(numId, state);
+      startUiLoop();
+
+      const reader = getReader();
+      let leftover = null;
+
+      try {
+        while (true) {
+          if (ctrl.aborted || !conn || !conn.open) {
+            await reader.cancel();
+            break;
+          }
+
+          const { done, value } = await reader.read();
+          if (done) {
+            if (!ctrl.aborted && leftover && leftover.byteLength > 0) {
+              await waitForBufferDrain(dc);
+              dc.send(packChunk(numId, leftover));
+              state.bytes += leftover.byteLength;
+            }
+            break;
+          }
+
+          let chunk = value;
+          if (leftover) {
+            const combined = new Uint8Array(leftover.byteLength + value.byteLength);
+            combined.set(leftover, 0);
+            combined.set(value, leftover.byteLength);
+            chunk = combined;
+            leftover = null;
+          }
+
+          let offset = 0;
+          while (offset + CHUNK_SIZE <= chunk.byteLength) {
+            if (ctrl.aborted || !conn || !conn.open) break;
+            if (dc.bufferedAmount > HIGH_WATER_MARK) {
+              await waitForBufferDrain(dc);
+            }
+            const slice = chunk.subarray(offset, offset + CHUNK_SIZE);
+            dc.send(packChunk(numId, slice));
+            offset += CHUNK_SIZE;
+            state.bytes += CHUNK_SIZE;
+          }
+
+          if (offset < chunk.byteLength) {
+            leftover = chunk.subarray(offset);
+          }
+        }
+      } finally {
+        activeTransfers.delete(numId);
+        outgoingControllers.delete(numId);
+      }
+
+      if (ctrl.aborted) {
+        markCancelledUI(ui, 'Cancelled');
+      } else {
+        const totalSec = Math.max(0.001, (performance.now() - state.startTime) / 1000);
+        ui.cancelBtn.style.display = 'none';
+        ui.progressEl.value = 100;
+        ui.pctEl.textContent = `100% (${formatBytes(state.bytes)})`;
+        ui.speedEl.textContent = 'Done • Avg ' + formatSpeed(state.bytes / totalSec);
+        ui.speedEl.classList.add('done');
+        sendControlMessage({ type: 'file-end', id: numId });
+      }
+
+      if (activeTransfers.size === 0 && incomingFiles.size === 0) {
+        releaseWakeLock();
+      }
+    }
+
+    async function sendFiles(fileList) {
+      for (const file of fileList) {
+        await streamPayload({
+          name: file.name,
+          size: file.size,
+          mime: file.type,
+          getReader: () => file.stream().getReader()
+        });
+      }
+    }
+
+    async function sendFolderAsZip(folderName, entries) {
+      if (!entries.length) return showToast('Selected folder is empty.', true);
+      if (typeof fflate === 'undefined') {
+        return showToast('ZIP library failed to load. Check internet connection.', true);
+      }
+
+      const totalUncompressed = entries.reduce((sum, item) => sum + item.file.size, 0);
+      const zipName = `${folderName}.zip`;
+      showToast(`Zipping & streaming "${folderName}" (${entries.length} files)...`);
+
+      let zipController = null;
+      const zipStream = new ReadableStream({
+        start(controller) {
+          zipController = controller;
+        }
+      });
+
+      const zip = new fflate.Zip((err, chunk, final) => {
+        if (err) {
+          zipController.error(err);
+          return;
+        }
+        if (chunk && chunk.byteLength > 0) {
+          zipController.enqueue(chunk);
+        }
+        if (final) {
+          zipController.close();
+        }
+      });
+
+      const feedZip = (async () => {
+        try {
+          for (const { path, file } of entries) {
+            const zipEntry = new fflate.ZipPassThrough(path);
+            zip.add(zipEntry);
+            const reader = file.stream().getReader();
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) {
+                zipEntry.push(new Uint8Array(0), true);
+                break;
+              }
+              zipEntry.push(value, false);
+            }
+          }
+          zip.end();
+        } catch (err) {
+          zipController.error(err);
+        }
+      })();
+
+      await Promise.all([
+        feedZip,
+        streamPayload({
+          name: zipName,
+          size: totalUncompressed,
+          mime: 'application/zip',
+          getReader: () => zipStream.getReader()
+        })
+      ]);
+    }
+
+    async function traverseFileTree(entry, basePath = '') {
+      if (entry.isFile) {
+        return new Promise((resolve) => {
+          entry.file(
+            (file) => resolve([{ path: basePath + file.name, file }]),
+            () => resolve([])
+          );
+        });
+      }
+      if (entry.isDirectory) {
+        const dirReader = entry.createReader();
+        const allEntries = [];
+        const readBatch = () => new Promise((resolve) => dirReader.readEntries(resolve, () => resolve([])));
+        let batch;
+        do {
+          batch = await readBatch();
+          allEntries.push(...batch);
+        } while (batch.length > 0);
+
+        const nested = [];
+        for (const child of allEntries) {
+          const sub = await traverseFileTree(child, basePath + entry.name + '/');
+          nested.push(...sub);
+        }
+        return nested;
+      }
+      return [];
+    }
+
+    function packChunk(fileId, uint8Data) {
+      const packet = new Uint8Array(4 + uint8Data.byteLength);
+      new DataView(packet.buffer).setUint32(0, fileId, true);
+      packet.set(uint8Data, 4);
+      return packet.buffer;
+    }
+
+    function handleIncomingData(data) {
+      if (data instanceof ArrayBuffer) {
+        const fileId = new DataView(data).getUint32(0, true);
+        const entry = incomingFiles.get(fileId);
+        if (!entry || entry.aborted) return;
+
+        const payload = new Uint8Array(data, 4);
+        entry.state.bytes += payload.byteLength;
+
+        if (entry.writable) {
+          entry.writeQueue = entry.writeQueue.then(() => entry.writable.write(payload));
+        } else {
+          entry.chunks.push(payload);
+        }
+        return;
+      }
+
+      const msg = typeof data === 'string' ? JSON.parse(data) : data;
+
+      if (msg.type === 'text') {
+        addTextToFeed('Received', msg.text);
+      } else if (msg.type === 'file-meta') {
+        requestWakeLock();
+        const showDiskBtn = ('showSaveFilePicker' in window) && msg.size >= LARGE_FILE_THRESHOLD;
+        const ui = addFileToFeed('Receiving', msg.name, msg.size, msg.id, false, showDiskBtn);
+        const now = performance.now();
+        const state = {
+          bytes: 0,
+          total: msg.size,
+          startTime: now,
+          lastTickTime: now,
+          lastTickBytes: 0,
+          ui
+        };
+        incomingFiles.set(msg.id, {
+          meta: msg,
+          chunks: [],
+          writable: null,
+          writeQueue: Promise.resolve(),
+          aborted: false,
+          state
+        });
+        activeTransfers.set('in-' + msg.id, state);
+        startUiLoop();
+      } else if (msg.type === 'file-cancel') {
+        const outCtrl = outgoingControllers.get(msg.id);
+        if (outCtrl) {
+          outCtrl.aborted = true;
+        }
+        const inEntry = incomingFiles.get(msg.id);
+        if (inEntry) {
+          inEntry.aborted = true;
+          if (inEntry.writable) inEntry.writable.abort().catch(() => {});
+          activeTransfers.delete('in-' + msg.id);
+          incomingFiles.delete(msg.id);
+          markCancelledUI(inEntry.state.ui, 'Cancelled by peer');
+        }
+        if (activeTransfers.size === 0 && incomingFiles.size === 0) {
+          releaseWakeLock();
+        }
+      } else if (msg.type === 'file-end') {
+        const entry = incomingFiles.get(msg.id);
+        if (!entry || entry.aborted) return;
+
+        activeTransfers.delete('in-' + msg.id);
+        incomingFiles.delete(msg.id);
+
+        const totalSec = Math.max(0.001, (performance.now() - entry.state.startTime) / 1000);
+        entry.state.ui.cancelBtn.style.display = 'none';
+        if (entry.state.ui.diskBanner) entry.state.ui.diskBanner.remove();
+        entry.state.ui.progressEl.value = 100;
+        entry.state.ui.pctEl.textContent = `100% (${formatBytes(entry.state.bytes)})`;
+        entry.state.ui.speedEl.textContent = 'Done • Avg ' + formatSpeed(entry.state.bytes / totalSec);
+        entry.state.ui.speedEl.classList.add('done');
+
+        if (entry.writable) {
+          entry.writeQueue.then(() => entry.writable.close()).then(() => {
+            showToast(`Saved ${entry.meta.name} directly to disk!`);
+          });
+        } else {
+          const blob = new Blob(entry.chunks, { type: entry.meta.mime });
+          const url = URL.createObjectURL(blob);
+
+          if (entry.meta.mime && entry.meta.mime.startsWith('image/')) {
+            const img = document.createElement('img');
+            img.src = url;
+            img.className = 'preview-img';
+            entry.state.ui.cardEl.appendChild(img);
+          }
+
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = entry.meta.name;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 30000);
+        }
+
+        if (activeTransfers.size === 0 && incomingFiles.size === 0) {
+          releaseWakeLock();
+        }
+      }
+    }
+
+    function addFileToFeed(direction, name, size, id, isOutgoing, showDiskBtn = false) {
+      const div = document.createElement('div');
+      div.className = 'item';
+      const sizeLabel = size > 0 ? formatBytes(size) : 'Streaming';
+      div.innerHTML = `
+        <div class="item-header">
+          <span class="item-title"><strong>${direction}:</strong> ${escapeHtml(name)}</span>
+          <div class="item-meta">
+            <span style="color:var(--muted);">${sizeLabel}</span>
+            <button class="danger icon-btn cancel-btn" title="Cancel transfer">✕</button>
+          </div>
+        </div>
+        ${showDiskBtn ? `
+          <div class="disk-banner">
+            <span>Large transfer (${formatBytes(size)}) — save straight to disk?</span>
+            <button type="button" class="icon-btn" onclick="enableDiskStream(${id})">Stream to Disk</button>
+          </div>
+        ` : ''}
+        <progress value="0" max="100"></progress>
+        <div class="item-stats">
+          <span class="pct-tag">0%</span>
+          <span class="speed-tag">0 KB/s</span>
+        </div>`;
+      const cancelBtn = div.querySelector('.cancel-btn');
+      cancelBtn.addEventListener('click', () => cancelTransfer(id, isOutgoing));
+      feed.prepend(div);
+
+      return {
+        cardEl: div,
+        progressEl: div.querySelector('progress'),
+        pctEl: div.querySelector('.pct-tag'),
+        speedEl: div.querySelector('.speed-tag'),
+        cancelBtn,
+        diskBanner: div.querySelector('.disk-banner')
+      };
+    }
+
+    function addTextToFeed(direction, text) {
+      const div = document.createElement('div');
+      div.className = 'item';
+      div.innerHTML = `
+        <div class="item-header">
+          <strong>${direction} Text</strong>
+          <button class="secondary icon-btn" onclick="copyText(this.dataset.txt, 'Copied!')" data-txt="${escapeHtml(text)}">Copy</button>
+        </div>
+        <div class="text-msg">${escapeHtml(text)}</div>`;
+      feed.prepend(div);
+    }
+
+    function copyText(txt, msg) {
+      navigator.clipboard.writeText(txt);
+      showToast(msg);
+    }
+
+    function copyLink() {
+      const url = `${window.location.origin}${window.location.pathname}?join=${myCode}`;
+      copyText(url, 'Pairing link copied!');
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    async function requestWakeLock() {
+      try {
+        if ('wakeLock' in navigator && !wakeLock) {
+          wakeLock = await navigator.wakeLock.request('screen');
+        }
+      } catch (e) {}
+    }
+
+    function releaseWakeLock() {
+      if (wakeLock) { wakeLock.release(); wakeLock = null; }
+    }
+
+    document.getElementById('fileInput').addEventListener('change', (e) => {
+      if (e.target.files.length) {
+        sendFiles(e.target.files);
+        e.target.value = '';
+      }
+    });
+
+    document.getElementById('folderInput').addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files);
+      if (!files.length) return;
+      const firstRel = files[0].webkitRelativePath || files[0].name;
+      const folderName = firstRel.includes('/') ? firstRel.split('/')[0] : 'Folder';
+      const entries = files.map(file => ({
+        path: file.webkitRelativePath || file.name,
+        file
+      }));
+      e.target.value = '';
+      await sendFolderAsZip(folderName, entries);
+    });
+
+    textInput.addEventListener('keydown', e => { if (e.key === 'Enter') sendText(); });
+
+    dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('dragover'); });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+
+    dropzone.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('dragover');
+      if (!conn || !conn.open) return;
+
+      const items = e.dataTransfer.items ? Array.from(e.dataTransfer.items) : [];
+      const entries = items
+        .map(item => item.webkitGetAsEntry ? item.webkitGetAsEntry() : null)
+        .filter(Boolean);
+
+      if (entries.length > 0) {
+        const plainFiles = [];
+        for (const entry of entries) {
+          if (entry.isDirectory) {
+            const folderFiles = await traverseFileTree(entry, '');
+            await sendFolderAsZip(entry.name, folderFiles);
+          } else if (entry.isFile) {
+            const fileObj = await new Promise(res => entry.file(res, () => res(null)));
+            if (fileObj) plainFiles.push(fileObj);
+          }
+        }
+        if (plainFiles.length) await sendFiles(plainFiles);
+      } else if (e.dataTransfer.files.length) {
+        await sendFiles(e.dataTransfer.files);
+      }
+    });
+
+    window.addEventListener('paste', e => {
+      if (!conn || !conn.open) return;
+      if (e.clipboardData.files.length) {
+        sendFiles(e.clipboardData.files);
+      } else if (document.activeElement !== textInput) {
+        const pasted = e.clipboardData.getData('text');
+        if (pasted) { textInput.value = pasted; sendText(); }
+      }
+    });
+
+    initPeer();
+  </script>
+</body>
+</html>
