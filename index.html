@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>QuickBeam Turbo v4 — P2P File, Folder & Text Transfer</title>
+  <title>QuickBeam Turbo v5.3 — Adaptive 256 KB Ultra-Fast P2P</title>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js"></script>
@@ -40,6 +40,7 @@
     .badge.ready { background: rgba(34, 197, 94, 0.15); color: var(--success); }
     .badge.connected { background: rgba(56, 189, 248, 0.15); color: var(--accent); }
     .badge.net { background: rgba(245, 158, 11, 0.15); color: var(--warning); }
+    .badge.turbo { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
     @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
 
@@ -59,7 +60,7 @@
     button.secondary:hover:not(:disabled) { background: #475569; }
     button.danger { background: rgba(239, 68, 68, 0.2); color: var(--danger); }
     button.danger:hover:not(:disabled) { background: var(--danger); color: white; }
-    button.icon-btn { padding: 3px 8px; font-size: 0.75rem; border-radius: 6px; }
+    button.icon-btn { padding: 4px 10px; font-size: 0.78rem; border-radius: 6px; }
     button:disabled { opacity: 0.4; cursor: not-allowed; }
 
     input[type="text"] {
@@ -102,8 +103,14 @@
     .disk-banner {
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
       background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.3);
-      padding: 8px 10px; border-radius: 6px; font-size: 0.8rem;
+      padding: 8px 10px; border-radius: 6px; font-size: 0.8rem; flex-wrap: wrap;
     }
+    .dl-btn {
+      display: inline-block; margin-top: 4px; padding: 7px 14px;
+      background: var(--success); color: #0f172a; border-radius: 6px;
+      font-weight: 700; font-size: 0.84rem; text-decoration: none; width: fit-content;
+    }
+    .dl-btn:hover { filter: brightness(1.1); }
 
     #toastContainer {
       position: fixed; bottom: 20px; right: 20px; z-index: 9999;
@@ -126,8 +133,10 @@
 <body>
   <div class="container">
     <header class="card">
-      <h1>QuickBeam P2P <span style="font-size:0.75rem; color:var(--accent);">TURBO v4</span></h1>
-      <div style="display:flex; gap:8px; align-items:center;">
+      <h1>QuickBeam P2P <span style="font-size:0.75rem; color:var(--accent);">TURBO v5.3</span></h1>
+      <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+        <span id="chunkBadge" class="badge turbo" style="display:none;">256 KB</span>
+        <span id="lanesBadge" class="badge turbo" style="display:none;">4x Lanes</span>
         <span id="netBadge" class="badge net" style="display:none;"></span>
         <span id="statusBadge" class="badge">Initializing...</span>
       </div>
@@ -171,7 +180,7 @@
       <div id="dropzone" class="dropzone disabled">
         <strong>Drag & drop files or entire folders here</strong>
         <div style="font-size:0.82rem; color:var(--muted); margin-top:4px;">
-          Folders auto-stream as ZIP • Zero cloud limits • WebRTC DTLS encrypted
+          4x Parallel Lanes • Adaptive 256 KB Chunks • Concurrent Multi-File Streaming
         </div>
         <div class="drop-actions">
           <button type="button" id="pickFilesBtn" disabled onclick="document.getElementById('fileInput').click()">Select Files</button>
@@ -196,7 +205,7 @@
     </div>
 
     <footer>
-      End-to-end encrypted via WebRTC DTLS. Keep both tabs open during transfer.
+      End-to-end encrypted via WebRTC DTLS. Auto-negotiates 256 KB max SCTP payload between peers.
     </footer>
   </div>
 
@@ -204,13 +213,28 @@
 
   <script>
     const PREFIX = 'quickbeam-p2p-v1-';
-    const CHUNK_SIZE = 64 * 1024;
-    const HIGH_WATER_MARK = 6 * 1024 * 1024;
-    const LOW_WATER_MARK = 1 * 1024 * 1024;
-    const LARGE_FILE_THRESHOLD = 200 * 1024 * 1024;
+
+    // Turbo v5.3 Adaptive 256 KB Speed & Concurrency Constants
+    const NUM_LANES = 4;                         // 4 parallel SCTP DataChannels
+    const MAX_CONCURRENT_FILES = 3;              // Up to 3 files streaming simultaneously
+    const HEADER_SIZE = 8;                       // 4B fileId + 4B seqIndex
+    const TARGET_CHUNK_SIZE = 256 * 1024;        // 256 KB preferred payload size
+    const SAFE_FALLBACK_CHUNK = 64 * 1024;       // 64 KB fallback if peer SCTP limit is lower
+    const HIGH_WATER_MARK = 8 * 1024 * 1024;     // 8 MB per lane (32 MB total window)
+    const LOW_WATER_MARK = 2 * 1024 * 1024;      // 2 MB refill threshold per lane
+
+    // Disk & Memory Management
+    const LARGE_FILE_THRESHOLD = 100 * 1024 * 1024;
+    const AUTO_DISK_THRESHOLD = 500 * 1024 * 1024;
+    const MAX_RAM_FALLBACK = 800 * 1024 * 1024;
+    const DISK_BATCH_BYTES = 4 * 1024 * 1024;
+    const DISK_QUEUE_HIGH = 32 * 1024 * 1024;
+    const DISK_QUEUE_LOW = 8 * 1024 * 1024;
 
     let peer = null;
     let conn = null;
+    let dataLanes = [];
+    let activeChunkSize = TARGET_CHUNK_SIZE;
     let myCode = '';
     let wakeLock = null;
     let nextNumericId = 1;
@@ -222,6 +246,8 @@
 
     const statusBadge = document.getElementById('statusBadge');
     const netBadge = document.getElementById('netBadge');
+    const lanesBadge = document.getElementById('lanesBadge');
+    const chunkBadge = document.getElementById('chunkBadge');
     const dropzone = document.getElementById('dropzone');
     const pickFilesBtn = document.getElementById('pickFilesBtn');
     const pickFolderBtn = document.getElementById('pickFolderBtn');
@@ -239,11 +265,26 @@
         el.style.opacity = '0';
         el.style.transition = 'opacity 0.25s';
         setTimeout(() => el.remove(), 250);
-      }, 2800);
+      }, 3500);
     }
 
     function generatePin() {
       return Math.floor(100000 + Math.random() * 900000).toString();
+    }
+
+    // Detect local browser's max SCTP message size (256 KB on Chrome/Edge/Android, 64 KB on Safari)
+    function getLocalMaxMessageSize(pc) {
+      const sctpMax = pc?.sctp?.maxMessageSize;
+      if (typeof sctpMax === 'number' && sctpMax > 0) {
+        return Math.min(TARGET_CHUNK_SIZE, sctpMax - HEADER_SIZE);
+      }
+      const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
+      return isSafari ? SAFE_FALLBACK_CHUNK : TARGET_CHUNK_SIZE;
+    }
+
+    function updateChunkBadge() {
+      chunkBadge.textContent = `${Math.round(activeChunkSize / 1024)} KB`;
+      chunkBadge.style.display = 'inline-block';
     }
 
     function initPeer() {
@@ -259,7 +300,7 @@
             { urls: 'stun:stun1.l.google.com:19302' },
             { urls: 'stun:stun.cloudflare.com:3478' }
           ],
-          iceCandidatePoolSize: 4
+          iceCandidatePoolSize: 6
         }
       });
 
@@ -274,7 +315,7 @@
           connection.close();
           return;
         }
-        setupConnection(connection);
+        setupConnection(connection, false);
       });
 
       peer.on('error', (err) => {
@@ -309,22 +350,73 @@
         reliable: true,
         serialization: 'raw'
       });
-      setupConnection(connection);
+      setupConnection(connection, true);
     }
 
-    function setupConnection(connection) {
+    async function normalizeIncomingPacket(raw) {
+      if (raw instanceof ArrayBuffer) return raw;
+      if (raw instanceof Blob) return await raw.arrayBuffer();
+      if (ArrayBuffer.isView(raw)) {
+        return raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+      }
+      return raw;
+    }
+
+    function registerLane(dc, isPrimary = false) {
+      dc.binaryType = 'arraybuffer';
+      dc.bufferedAmountLowThreshold = LOW_WATER_MARK;
+
+      if (!isPrimary) {
+        dc.onmessage = (e) => handleIncomingData(e.data);
+      }
+
+      if (!dataLanes.includes(dc)) {
+        dataLanes.push(dc);
+        lanesBadge.textContent = `${dataLanes.length}x Lanes`;
+        lanesBadge.style.display = 'inline-block';
+      }
+    }
+
+    function setupConnection(connection, isInitiator) {
       conn = connection;
+      dataLanes = [];
+
       conn.on('open', () => {
-        const dc = conn.dataChannel;
-        dc.binaryType = 'arraybuffer';
-        dc.bufferedAmountLowThreshold = LOW_WATER_MARK;
+        const primaryDc = conn.dataChannel;
+        registerLane(primaryDc, true);
+
+        const pc = conn.peerConnection;
+        activeChunkSize = getLocalMaxMessageSize(pc);
+        updateChunkBadge();
+
+        // Exchange max supported SCTP chunk size with peer so both use 256 KB whenever supported
+        sendControlMessage({ type: 'hello-caps', maxChunk: activeChunkSize });
+
+        if (pc) {
+          pc.addEventListener('datachannel', (event) => {
+            const extraDc = event.channel;
+            if (extraDc.label && extraDc.label.startsWith('qb-lane-')) {
+              if (extraDc.readyState === 'open') registerLane(extraDc, false);
+              else extraDc.addEventListener('open', () => registerLane(extraDc, false));
+            }
+          });
+
+          if (isInitiator) {
+            for (let i = 1; i < NUM_LANES; i++) {
+              try {
+                const lane = pc.createDataChannel(`qb-lane-${i}`, { ordered: true });
+                lane.addEventListener('open', () => registerLane(lane, false));
+              } catch (e) {}
+            }
+          }
+        }
 
         const remotePin = conn.peer.replace(PREFIX, '');
         setStatus('Connected', 'connected');
         document.getElementById('peerBox').style.display = 'block';
         document.getElementById('peerLabel').textContent = 'Room #' + remotePin;
         toggleTransferUI(true);
-        detectConnectionRoute(conn.peerConnection);
+        detectConnectionRoute(pc);
       });
 
       conn.on('data', handleIncomingData);
@@ -368,8 +460,12 @@
 
     function resetConnectionUI() {
       conn = null;
+      dataLanes = [];
+      activeChunkSize = TARGET_CHUNK_SIZE;
       setStatus('Ready to pair', 'ready');
       netBadge.style.display = 'none';
+      lanesBadge.style.display = 'none';
+      chunkBadge.style.display = 'none';
       document.getElementById('peerBox').style.display = 'none';
       toggleTransferUI(false);
       releaseWakeLock();
@@ -411,14 +507,71 @@
       return ` • ${mins}m ${secs}s left`;
     }
 
-    function waitForBufferDrain(dc) {
-      if (dc.bufferedAmount <= HIGH_WATER_MARK) return Promise.resolve();
+    function getOpenLanes() {
+      const open = dataLanes.filter(dc => dc.readyState === 'open');
+      return open.length ? open : (conn && conn.dataChannel && conn.dataChannel.readyState === 'open' ? [conn.dataChannel] : []);
+    }
+
+    async function acquireFastestLane() {
+      const lanes = getOpenLanes();
+      if (!lanes.length) return null;
+
+      let best = lanes[0];
+      for (let i = 1; i < lanes.length; i++) {
+        if (lanes[i].bufferedAmount < best.bufferedAmount) {
+          best = lanes[i];
+        }
+      }
+
+      if (best.bufferedAmount <= HIGH_WATER_MARK) {
+        return best;
+      }
+
       return new Promise(resolve => {
-        const onLow = () => {
-          dc.removeEventListener('bufferedamountlow', onLow);
-          resolve();
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(getOpenLanes()[0] || null);
+        }, 250);
+
+        const cleanup = () => {
+          clearTimeout(timer);
+          lanes.forEach(dc => dc.removeEventListener('bufferedamountlow', onLow));
         };
-        dc.addEventListener('bufferedamountlow', onLow);
+        const onLow = (ev) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(ev.target);
+        };
+        lanes.forEach(dc => dc.addEventListener('bufferedamountlow', onLow));
+      });
+    }
+
+    // Safe send with automatic fallback if a lane rejects >64 KB packets
+    async function sendPacketOnFastestLane(fileId, seqIndex, payloadSlice) {
+      const lane = await acquireFastestLane();
+      if (!lane) return false;
+
+      try {
+        lane.send(packChunk(fileId, seqIndex, payloadSlice));
+        return true;
+      } catch (err) {
+        // If browser SCTP rejects 256 KB packet, downgrade to 64 KB and split this slice
+        if (activeChunkSize > SAFE_FALLBACK_CHUNK) {
+          activeChunkSize = SAFE_FALLBACK_CHUNK;
+          updateChunkBadge();
+        }
+        throw err;
+      }
+    }
+
+    function waitForPeerResume(ctrl) {
+      if (!ctrl.peerPaused) return Promise.resolve();
+      return new Promise(resolve => {
+        ctrl.onResume = resolve;
       });
     }
 
@@ -456,7 +609,7 @@
     }
 
     function sendControlMessage(obj) {
-      if (conn && conn.open) {
+      if (conn && conn.open && conn.dataChannel.readyState === 'open') {
         conn.dataChannel.send(JSON.stringify(obj));
       }
     }
@@ -472,13 +625,18 @@
     function cancelTransfer(numId, isOutgoing) {
       if (isOutgoing) {
         const ctrl = outgoingControllers.get(numId);
-        if (ctrl) ctrl.aborted = true;
+        if (ctrl) {
+          ctrl.aborted = true;
+          if (ctrl.onResume) ctrl.onResume();
+        }
         sendControlMessage({ type: 'file-cancel', id: numId });
       } else {
         const entry = incomingFiles.get(numId);
         if (entry) {
           entry.aborted = true;
           if (entry.writable) entry.writable.abort().catch(() => {});
+          entry.chunks = [];
+          entry.pendingReorder.clear();
           activeTransfers.delete('in-' + numId);
           incomingFiles.delete(numId);
           markCancelledUI(entry.state.ui, 'Cancelled');
@@ -494,36 +652,73 @@
       ui.speedEl.classList.add('cancelled');
     }
 
-    async function enableDiskStream(fileId) {
+    function flushDiskBatch(entry, force = false) {
+      if (!entry.diskBatch.length) return;
+      if (!force && entry.diskBatchBytes < DISK_BATCH_BYTES) return;
+
+      const batch = entry.diskBatch;
+      const batchBytes = entry.diskBatchBytes;
+      entry.diskBatch = [];
+      entry.diskBatchBytes = 0;
+
+      entry.writeQueue = entry.writeQueue.then(async () => {
+        if (entry.writable && !entry.aborted) {
+          await entry.writable.write(new Blob(batch));
+        }
+        entry.queuedWriteBytes = Math.max(0, entry.queuedWriteBytes - batchBytes);
+        if (entry.flowPaused && entry.queuedWriteBytes <= DISK_QUEUE_LOW) {
+          entry.flowPaused = false;
+          sendControlMessage({ type: 'flow-resume', id: entry.meta.id });
+        }
+      });
+    }
+
+    async function enableDiskStream(fileId, isAutoPrompt = false) {
       const entry = incomingFiles.get(fileId);
-      if (!entry || !window.showSaveFilePicker) return;
+      if (!entry || entry.useDisk || !window.showSaveFilePicker) return;
 
       try {
         const handle = await window.showSaveFilePicker({ suggestedName: entry.meta.name });
         const writable = await handle.createWritable();
 
+        entry.useDisk = true;
         entry.writeQueue = entry.writeQueue.then(async () => {
-          for (const c of entry.chunks) {
-            await writable.write(c);
+          if (entry.chunks.length > 0) {
+            const existing = entry.chunks;
+            entry.chunks = [];
+            await writable.write(new Blob(existing));
           }
-          entry.chunks = [];
           entry.writable = writable;
         });
 
         if (entry.state.ui.diskBanner) {
-          entry.state.ui.diskBanner.innerHTML = `<span style="color:var(--success)">Streaming directly to disk (Zero-RAM mode active)</span>`;
+          entry.state.ui.diskBanner.style.borderColor = 'rgba(34, 197, 94, 0.4)';
+          entry.state.ui.diskBanner.style.background = 'rgba(34, 197, 94, 0.1)';
+          entry.state.ui.diskBanner.innerHTML = `<span style="color:var(--success)">✓ Streaming directly to disk (4MB batched Zero-RAM mode)</span>`;
         }
       } catch (e) {
-        showToast('Direct-to-disk canceled; keeping in memory.');
+        if (isAutoPrompt) {
+          showToast(`Incoming >500MB file: Click "Stream to Disk" on the card to avoid RAM limit.`, true);
+        } else {
+          showToast('Direct-to-disk canceled; keeping in memory.', true);
+        }
       }
+    }
+
+    function packChunk(fileId, seqIndex, uint8Data) {
+      const packet = new Uint8Array(HEADER_SIZE + uint8Data.byteLength);
+      const view = new DataView(packet.buffer);
+      view.setUint32(0, fileId, true);
+      view.setUint32(4, seqIndex, true);
+      packet.set(uint8Data, HEADER_SIZE);
+      return packet.buffer;
     }
 
     async function streamPayload({ name, size, mime, getReader }) {
       if (!conn || !conn.open) return;
       await requestWakeLock();
-      const dc = conn.dataChannel;
       const numId = nextNumericId++;
-      const ctrl = { aborted: false };
+      const ctrl = { aborted: false, peerPaused: false, onResume: null };
       outgoingControllers.set(numId, ctrl);
 
       const ui = addFileToFeed('Sending', name, size, numId, true, false);
@@ -550,6 +745,7 @@
 
       const reader = getReader();
       let leftover = null;
+      let seqIndex = 0;
 
       try {
         while (true) {
@@ -558,12 +754,16 @@
             break;
           }
 
+          if (ctrl.peerPaused) {
+            await waitForPeerResume(ctrl);
+          }
+
           const { done, value } = await reader.read();
           if (done) {
             if (!ctrl.aborted && leftover && leftover.byteLength > 0) {
-              await waitForBufferDrain(dc);
-              dc.send(packChunk(numId, leftover));
-              state.bytes += leftover.byteLength;
+              if (ctrl.peerPaused) await waitForPeerResume(ctrl);
+              const ok = await sendPacketOnFastestLane(numId, seqIndex++, leftover);
+              if (ok) state.bytes += leftover.byteLength;
             }
             break;
           }
@@ -578,15 +778,23 @@
           }
 
           let offset = 0;
-          while (offset + CHUNK_SIZE <= chunk.byteLength) {
+          while (offset + activeChunkSize <= chunk.byteLength) {
             if (ctrl.aborted || !conn || !conn.open) break;
-            if (dc.bufferedAmount > HIGH_WATER_MARK) {
-              await waitForBufferDrain(dc);
+            if (ctrl.peerPaused) {
+              await waitForPeerResume(ctrl);
             }
-            const slice = chunk.subarray(offset, offset + CHUNK_SIZE);
-            dc.send(packChunk(numId, slice));
-            offset += CHUNK_SIZE;
-            state.bytes += CHUNK_SIZE;
+            const step = activeChunkSize;
+            const slice = chunk.subarray(offset, offset + step);
+            try {
+              const ok = await sendPacketOnFastestLane(numId, seqIndex, slice);
+              if (!ok) break;
+              seqIndex++;
+              offset += step;
+              state.bytes += step;
+            } catch (e) {
+              // Retry same offset with updated activeChunkSize (64 KB)
+              if (activeChunkSize === step) throw e;
+            }
           }
 
           if (offset < chunk.byteLength) {
@@ -607,7 +815,7 @@
         ui.pctEl.textContent = `100% (${formatBytes(state.bytes)})`;
         ui.speedEl.textContent = 'Done • Avg ' + formatSpeed(state.bytes / totalSec);
         ui.speedEl.classList.add('done');
-        sendControlMessage({ type: 'file-end', id: numId });
+        sendControlMessage({ type: 'file-end', id: numId, totalChunks: seqIndex });
       }
 
       if (activeTransfers.size === 0 && incomingFiles.size === 0) {
@@ -616,14 +824,25 @@
     }
 
     async function sendFiles(fileList) {
-      for (const file of fileList) {
-        await streamPayload({
-          name: file.name,
-          size: file.size,
-          mime: file.type,
-          getReader: () => file.stream().getReader()
-        });
-      }
+      const queue = Array.from(fileList);
+      if (!queue.length) return;
+
+      const workerCount = Math.min(MAX_CONCURRENT_FILES, queue.length);
+      const workers = Array.from({ length: workerCount }, async () => {
+        while (queue.length > 0) {
+          if (!conn || !conn.open) break;
+          const file = queue.shift();
+          if (!file) break;
+          await streamPayload({
+            name: file.name,
+            size: file.size,
+            mime: file.type,
+            getReader: () => file.stream().getReader()
+          });
+        }
+      });
+
+      await Promise.all(workers);
     }
 
     async function sendFolderAsZip(folderName, entries) {
@@ -717,38 +936,162 @@
       return [];
     }
 
-    function packChunk(fileId, uint8Data) {
-      const packet = new Uint8Array(4 + uint8Data.byteLength);
-      new DataView(packet.buffer).setUint32(0, fileId, true);
-      packet.set(uint8Data, 4);
-      return packet.buffer;
+    function consumeOrderedPayload(entry, payload) {
+      const len = payload.byteLength;
+      entry.state.bytes += len;
+
+      if (entry.useDisk) {
+        entry.queuedWriteBytes += len;
+        entry.diskBatch.push(payload);
+        entry.diskBatchBytes += len;
+
+        if (!entry.flowPaused && entry.queuedWriteBytes >= DISK_QUEUE_HIGH) {
+          entry.flowPaused = true;
+          sendControlMessage({ type: 'flow-pause', id: entry.meta.id });
+        }
+
+        flushDiskBatch(entry, false);
+      } else {
+        entry.chunks.push(payload);
+        if (!entry.ramWarned && entry.state.bytes > MAX_RAM_FALLBACK && entry.state.ui.diskBanner) {
+          entry.ramWarned = true;
+          entry.state.ui.diskBanner.style.borderColor = 'var(--danger)';
+          entry.state.ui.diskBanner.style.background = 'rgba(239, 68, 68, 0.15)';
+          entry.state.ui.diskBanner.innerHTML = `<span style="color:#fca5a5;">⚠️ High RAM usage! Click now to avoid tab crash:</span> <button type="button" class="icon-btn" onclick="enableDiskStream(${entry.meta.id})">Stream to Disk</button>`;
+        }
+      }
     }
 
-    function handleIncomingData(data) {
+    function finalizeIncomingFile(entry) {
+      activeTransfers.delete('in-' + entry.meta.id);
+      incomingFiles.delete(entry.meta.id);
+
+      const totalSec = Math.max(0.001, (performance.now() - entry.state.startTime) / 1000);
+      entry.state.ui.cancelBtn.style.display = 'none';
+      if (entry.state.ui.diskBanner) entry.state.ui.diskBanner.remove();
+      entry.state.ui.progressEl.value = 100;
+      entry.state.ui.pctEl.textContent = `100% (${formatBytes(entry.state.bytes)})`;
+      entry.state.ui.speedEl.textContent = 'Finalizing...';
+
+      if (entry.useDisk) {
+        flushDiskBatch(entry, true);
+        entry.writeQueue
+          .then(() => entry.writable && entry.writable.close())
+          .then(() => {
+            entry.state.ui.speedEl.textContent = 'Saved to Disk • Avg ' + formatSpeed(entry.state.bytes / totalSec);
+            entry.state.ui.speedEl.classList.add('done');
+            showToast(`Saved ${entry.meta.name} directly to disk!`);
+          })
+          .catch(() => {
+            entry.state.ui.speedEl.textContent = 'Disk write error';
+            entry.state.ui.speedEl.classList.add('cancelled');
+          });
+      } else {
+        setTimeout(() => {
+          try {
+            const blob = new Blob(entry.chunks, { type: entry.meta.mime });
+            entry.chunks = [];
+            const url = URL.createObjectURL(blob);
+
+            entry.state.ui.speedEl.textContent = 'Done • Avg ' + formatSpeed(entry.state.bytes / totalSec);
+            entry.state.ui.speedEl.classList.add('done');
+
+            if (entry.meta.mime && entry.meta.mime.startsWith('image/')) {
+              const img = document.createElement('img');
+              img.src = url;
+              img.className = 'preview-img';
+              entry.state.ui.cardEl.appendChild(img);
+            }
+
+            const dlBtn = document.createElement('a');
+            dlBtn.href = url;
+            dlBtn.download = entry.meta.name;
+            dlBtn.className = 'dl-btn';
+            dlBtn.textContent = `Download ${entry.meta.name}`;
+            entry.state.ui.cardEl.appendChild(dlBtn);
+
+            dlBtn.click();
+          } catch (err) {
+            entry.chunks = [];
+            entry.state.ui.speedEl.textContent = 'Failed: File too large for RAM';
+            entry.state.ui.speedEl.classList.add('cancelled');
+            showToast('Out of memory! Use Chrome/Edge and click "Stream to Disk" for >1GB files.', true);
+          }
+        }, 50);
+      }
+
+      if (activeTransfers.size === 0 && incomingFiles.size === 0) {
+        releaseWakeLock();
+      }
+    }
+
+    async function handleIncomingData(raw) {
+      const data = await normalizeIncomingPacket(raw);
+
       if (data instanceof ArrayBuffer) {
-        const fileId = new DataView(data).getUint32(0, true);
+        if (data.byteLength <= HEADER_SIZE) return;
+        const view = new DataView(data);
+        const fileId = view.getUint32(0, true);
+        const seqIndex = view.getUint32(4, true);
         const entry = incomingFiles.get(fileId);
         if (!entry || entry.aborted) return;
 
-        const payload = new Uint8Array(data, 4);
-        entry.state.bytes += payload.byteLength;
+        const payload = new Uint8Array(data.slice(HEADER_SIZE));
 
-        if (entry.writable) {
-          entry.writeQueue = entry.writeQueue.then(() => entry.writable.write(payload));
-        } else {
-          entry.chunks.push(payload);
+        if (seqIndex === entry.expectedSeq) {
+          consumeOrderedPayload(entry, payload);
+          entry.expectedSeq++;
+
+          while (entry.pendingReorder.has(entry.expectedSeq)) {
+            const nextPayload = entry.pendingReorder.get(entry.expectedSeq);
+            entry.pendingReorder.delete(entry.expectedSeq);
+            consumeOrderedPayload(entry, nextPayload);
+            entry.expectedSeq++;
+          }
+
+          if (entry.endChunkCount !== null && entry.expectedSeq >= entry.endChunkCount) {
+            finalizeIncomingFile(entry);
+          }
+        } else if (seqIndex > entry.expectedSeq) {
+          entry.pendingReorder.set(seqIndex, payload);
         }
         return;
       }
 
       const msg = typeof data === 'string' ? JSON.parse(data) : data;
 
-      if (msg.type === 'text') {
+      if (msg.type === 'hello-caps') {
+        if (typeof msg.maxChunk === 'number' && msg.maxChunk > 0) {
+          activeChunkSize = Math.min(activeChunkSize, msg.maxChunk);
+          updateChunkBadge();
+        }
+      } else if (msg.type === 'text') {
         addTextToFeed('Received', msg.text);
+      } else if (msg.type === 'flow-pause') {
+        const ctrl = outgoingControllers.get(msg.id);
+        if (ctrl) ctrl.peerPaused = true;
+      } else if (msg.type === 'flow-resume') {
+        const ctrl = outgoingControllers.get(msg.id);
+        if (ctrl) {
+          ctrl.peerPaused = false;
+          if (ctrl.onResume) {
+            const fn = ctrl.onResume;
+            ctrl.onResume = null;
+            fn();
+          }
+        }
       } else if (msg.type === 'file-meta') {
+        if (incomingFiles.has(msg.id)) return;
+
         requestWakeLock();
-        const showDiskBtn = ('showSaveFilePicker' in window) && msg.size >= LARGE_FILE_THRESHOLD;
+        const supportsDisk = ('showSaveFilePicker' in window);
+        const showDiskBtn = supportsDisk && msg.size >= LARGE_FILE_THRESHOLD;
         const ui = addFileToFeed('Receiving', msg.name, msg.size, msg.id, false, showDiskBtn);
+
+        if (!supportsDisk && msg.size > 1024 * 1024 * 1024) {
+          showToast('Warning: Your browser lacks direct-to-disk streaming; files >1GB may exhaust RAM.', true);
+        }
+
         const now = performance.now();
         const state = {
           bytes: 0,
@@ -761,22 +1104,38 @@
         incomingFiles.set(msg.id, {
           meta: msg,
           chunks: [],
+          expectedSeq: 0,
+          pendingReorder: new Map(),
+          endChunkCount: null,
           writable: null,
+          useDisk: false,
+          ramWarned: false,
+          diskBatch: [],
+          diskBatchBytes: 0,
+          queuedWriteBytes: 0,
+          flowPaused: false,
           writeQueue: Promise.resolve(),
           aborted: false,
           state
         });
         activeTransfers.set('in-' + msg.id, state);
         startUiLoop();
+
+        if (supportsDisk && msg.size >= AUTO_DISK_THRESHOLD) {
+          enableDiskStream(msg.id, true);
+        }
       } else if (msg.type === 'file-cancel') {
         const outCtrl = outgoingControllers.get(msg.id);
         if (outCtrl) {
           outCtrl.aborted = true;
+          if (outCtrl.onResume) outCtrl.onResume();
         }
         const inEntry = incomingFiles.get(msg.id);
         if (inEntry) {
           inEntry.aborted = true;
           if (inEntry.writable) inEntry.writable.abort().catch(() => {});
+          inEntry.chunks = [];
+          inEntry.pendingReorder.clear();
           activeTransfers.delete('in-' + msg.id);
           incomingFiles.delete(msg.id);
           markCancelledUI(inEntry.state.ui, 'Cancelled by peer');
@@ -788,41 +1147,11 @@
         const entry = incomingFiles.get(msg.id);
         if (!entry || entry.aborted) return;
 
-        activeTransfers.delete('in-' + msg.id);
-        incomingFiles.delete(msg.id);
+        const totalChunks = typeof msg.totalChunks === 'number' ? msg.totalChunks : entry.expectedSeq;
+        entry.endChunkCount = totalChunks;
 
-        const totalSec = Math.max(0.001, (performance.now() - entry.state.startTime) / 1000);
-        entry.state.ui.cancelBtn.style.display = 'none';
-        if (entry.state.ui.diskBanner) entry.state.ui.diskBanner.remove();
-        entry.state.ui.progressEl.value = 100;
-        entry.state.ui.pctEl.textContent = `100% (${formatBytes(entry.state.bytes)})`;
-        entry.state.ui.speedEl.textContent = 'Done • Avg ' + formatSpeed(entry.state.bytes / totalSec);
-        entry.state.ui.speedEl.classList.add('done');
-
-        if (entry.writable) {
-          entry.writeQueue.then(() => entry.writable.close()).then(() => {
-            showToast(`Saved ${entry.meta.name} directly to disk!`);
-          });
-        } else {
-          const blob = new Blob(entry.chunks, { type: entry.meta.mime });
-          const url = URL.createObjectURL(blob);
-
-          if (entry.meta.mime && entry.meta.mime.startsWith('image/')) {
-            const img = document.createElement('img');
-            img.src = url;
-            img.className = 'preview-img';
-            entry.state.ui.cardEl.appendChild(img);
-          }
-
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = entry.meta.name;
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(url), 30000);
-        }
-
-        if (activeTransfers.size === 0 && incomingFiles.size === 0) {
-          releaseWakeLock();
+        if (entry.expectedSeq >= totalChunks) {
+          finalizeIncomingFile(entry);
         }
       }
     }
@@ -841,7 +1170,7 @@
         </div>
         ${showDiskBtn ? `
           <div class="disk-banner">
-            <span>Large transfer (${formatBytes(size)}) — save straight to disk?</span>
+            <span>Large file (${formatBytes(size)}) — stream directly to disk to prevent RAM crash:</span>
             <button type="button" class="icon-btn" onclick="enableDiskStream(${id})">Stream to Disk</button>
           </div>
         ` : ''}
@@ -939,16 +1268,22 @@
 
       if (entries.length > 0) {
         const plainFiles = [];
+        const folderTasks = [];
         for (const entry of entries) {
           if (entry.isDirectory) {
-            const folderFiles = await traverseFileTree(entry, '');
-            await sendFolderAsZip(entry.name, folderFiles);
+            folderTasks.push((async () => {
+              const folderFiles = await traverseFileTree(entry, '');
+              await sendFolderAsZip(entry.name, folderFiles);
+            })());
           } else if (entry.isFile) {
             const fileObj = await new Promise(res => entry.file(res, () => res(null)));
             if (fileObj) plainFiles.push(fileObj);
           }
         }
-        if (plainFiles.length) await sendFiles(plainFiles);
+        await Promise.all([
+          plainFiles.length ? sendFiles(plainFiles) : Promise.resolve(),
+          ...folderTasks
+        ]);
       } else if (e.dataTransfer.files.length) {
         await sendFiles(e.dataTransfer.files);
       }
@@ -961,6 +1296,13 @@
       } else if (document.activeElement !== textInput) {
         const pasted = e.clipboardData.getData('text');
         if (pasted) { textInput.value = pasted; sendText(); }
+      }
+    });
+
+    window.addEventListener('beforeunload', (e) => {
+      if (activeTransfers.size > 0) {
+        e.preventDefault();
+        e.returnValue = '';
       }
     });
 
